@@ -3,6 +3,6 @@
       "target": {
         "namespace": "android_app",
         "package_name": "it.idratati.app",
-        "sha256_cert_fingerprints": ["96:75:08:5B:FF:1A:AB:48:98:C3:1A:4D:69:7C:C9:A4:B0:1D:E0:98:59:23:8F:AC:F5:1F:33:AD:1B:5F:0F:5D"]
+        "sha256_cert_fingerprints": ["45:E1:90:63:DF:E2:2A:B3:C9:5C:AB:CC:BB:C6:A3:F8:F5:51:2A:FC:D9:A6:BE:50:FB:E5:6C:81:01:43:BB:7D"]
       }
     }]
