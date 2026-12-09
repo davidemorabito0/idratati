@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1630">
+<title>Scanner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="../common/r1.css">
+<style>
+  body{overflow:hidden}
+  .schermo{display:none;flex:1;flex-direction:column;min-height:0}
+  .schermo.on{display:flex}
+  .mirino{position:relative;flex:1;min-height:0;background:#000;overflow:hidden}
+  .mirino video{width:100%;height:100%;object-fit:cover;display:block}
+  .mirino .cornice{position:absolute;inset:7%;border:2px dashed rgba(245,165,36,.65);border-radius:10px;pointer-events:none}
+  .barra-cam{display:flex;align-items:center;justify-content:space-around;padding:.6em;background:var(--navy2);gap:.5em}
+  .scatto{width:64px;height:64px;border-radius:50%;background:var(--ambra);border:4px solid #fff3;padding:0}
+  .contapagine{min-width:52px;height:52px;border-radius:10px;background:var(--navy3) center/cover;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:.9em}
+  .icona{width:52px;height:52px;padding:0;font-size:1.2em;border-radius:12px}
+  .ritaglio{position:relative;flex:1;min-height:0;background:#000;display:flex;align-items:center;justify-content:center;touch-action:none}
+  .ritaglio canvas{max-width:100%;max-height:100%;display:block}
+  .maniglia{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid var(--ambra);background:rgba(245,165,36,.25);touch-action:none}
+  .filtri{display:flex;gap:.3em;padding:.45em .5em 0;background:var(--navy2)}
+  .filtri button{flex:1;padding:.4em .2em;font-size:.78em;border-radius:999px;background:transparent;border:1px solid var(--riga)}
+  .filtri button.attivo{background:var(--ambra);color:#1a1200}
+  .azioni{display:flex;gap:.4em;padding:.5em;background:var(--navy2)}
+  .azioni button{flex:1;padding:.65em .3em;font-size:.88em}
+  .miniature{display:grid;grid-template-columns:repeat(3,1fr);gap:.4em}
+  .miniature div{position:relative;aspect-ratio:.72;background:#000 center/contain no-repeat;border-radius:8px;border:1px solid var(--riga)}
+  .miniature div span{position:absolute;left:4px;top:4px;background:var(--ambra);color:#1a1200;font-size:.7em;font-weight:800;border-radius:6px;padding:0 .35em}
+  .miniature div button{position:absolute;right:3px;top:3px;padding:.05em .4em;font-size:.75em;background:#000a}
+  .qr-esito{position:absolute;left:.6em;right:.6em;bottom:.6em;background:var(--navy2);border:1px solid var(--ambra);border-radius:12px;padding:.6em;display:none;word-break:break-all;font-size:.85em}
+  .lavoro{position:absolute;inset:0;background:#000a;display:none;align-items:center;justify-content:center;font-weight:700;z-index:20}
+</style>
+</head>
+<body>
+<div class="testata"><div class="punto"></div><h1 id="titolo">Scanner</h1><button id="modoQr" class="fantasma">QR</button></div>
+
+<!-- 1. fotocamera -->
+<div class="schermo on" id="sCam">
+  <div class="mirino"><video id="video" playsinline muted autoplay></video><div class="cornice" id="cornice"></div><div class="qr-esito" id="qrEsito"></div></div>
+  <div class="barra-cam">
+    <button class="icona fantasma" id="giraCam" aria-label="Cambia fotocamera">⟲</button>
+    <button class="scatto" id="scatta" aria-label="Scatta"></button>
+    <button class="contapagine" id="vaiDoc" aria-label="Pagine">0</button>
+  </div>
+</div>
+
+<!-- 2. ritaglio -->
+<div class="schermo" id="sRit">
+  <div class="ritaglio" id="zonaRit"><canvas id="cvRit"></canvas></div>
+  <div class="filtri" id="filtri">
+    <button data-f="doc" class="attivo">Documento</button><button data-f="bn">B/N</button><button data-f="col">Colore</button>
+  </div>
+  <div class="azioni"><button class="fantasma" id="rifai">Rifai</button><button class="fantasma" id="tuttaFoto">Tutta</button><button class="primario" id="tieni">Tieni</button></div>
+</div>
+
+<!-- 3. documento -->
+<div class="schermo" id="sDoc">
+  <div class="corpo">
+    <div class="scheda">
+      <h2>Documento</h2>
+      <label for="cliente">Cliente / progetto</label><input id="cliente" list="clienti" placeholder="es. Esselunga" autocomplete="off"><datalist id="clienti"></datalist>
+      <label for="tipo">Tipo</label>
+      <select id="tipo"><option>Ricevuta</option><option>Fattura</option><option>Contratto</option><option>Liberatoria</option><option>Preventivo firmato</option><option>Documento</option><option>Appunti</option></select>
+      <div class="piccolo" style="margin-top:.5em" id="nomeFile"></div>
+    </div>
+    <div class="miniature" id="miniature"></div>
+    <div class="pulsanti" style="margin-top:.7em"><button class="fantasma" id="altraPagina">+ Pagina</button><button class="fantasma" id="svuota">Svuota</button></div>
+  </div>
+  <div class="azioni"><button class="fantasma" id="salvaPdf">Salva PDF</button><button class="primario" id="condividi">Invia…</button></div>
+</div>
+<div class="lavoro" id="lavoro">Elaboro…</div>
+
+<script src="../common/r1.js"></script>
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var flusso = null, camere = [], camIdx = R1.leggi('scan.cam', 0), pagine = [], foto = null, angoli = null, filtro = R1.leggi('scan.filtro', 'doc'), modoQr = false, rilevatore = null, schermo = 'sCam';
+  var clienti = R1.leggi('scan.clienti', []);
+  var MAXSRC = 2200;
+
+  function mostra(id){ schermo = id; document.querySelectorAll('.schermo').forEach(function(s){ s.classList.toggle('on', s.id === id); }); if(id === 'sCam') avviaCam(); else fermaCam(); if(id === 'sDoc') disegnaDoc(); }
+  function lavoro(si, t){ $('lavoro').style.display = si ? 'flex' : 'none'; if(t) $('lavoro').textContent = t; }
+
+  // ---------- fotocamera ----------
+  function avviaCam(){
+    if(flusso) return;
+    var vincoli = {audio:false, video:{width:{ideal:2560}, height:{ideal:1920}}};
+    if(camere.length && camere[camIdx % camere.length]) vincoli.video.deviceId = {exact:camere[camIdx % camere.length].deviceId};
+    else vincoli.video.facingMode = {ideal:'environment'};
+    navigator.mediaDevices.getUserMedia(vincoli).then(function(s){
+      flusso = s; $('video').srcObject = s;
+      return navigator.mediaDevices.enumerateDevices().then(function(d){ camere = d.filter(function(x){ return x.kind === 'videoinput'; }); $('giraCam').style.visibility = camere.length > 1 ? 'visible' : 'hidden'; });
+    }).catch(function(e){ R1.toast('Fotocamera non disponibile: '+e.name, 4000); });
+  }
+  function fermaCam(){ if(flusso){ flusso.getTracks().forEach(function(t){ t.stop(); }); flusso = null; } }
+  $('giraCam').onclick = function(){ camIdx = (camIdx + 1) % Math.max(1, camere.length); R1.salva('scan.cam', camIdx); fermaCam(); avviaCam(); };
+  document.addEventListener('visibilitychange', function(){ if(document.hidden) fermaCam(); else if(schermo === 'sCam') avviaCam(); });
+
+  function scatta(){
+    if(modoQr) return;
+    var v = $('video'); if(!flusso || !v.videoWidth){ R1.toast('Aspetto la fotocamera'); return; }
+    R1.bip(1200,.05); R1.vibra(30);
+    var tr = flusso.getVideoTracks()[0], p;
+    if(window.ImageCapture && tr){
+      p = new ImageCapture(tr).takePhoto().then(function(b){ return createImageBitmap(b); }).catch(function(){ return createImageBitmap(v); });
+    } else p = createImageBitmap(v);
+    lavoro(true, 'Cerco i bordi…');
+    p.then(function(bmp){
+      var k = Math.min(1, MAXSRC / Math.max(bmp.width, bmp.height));
+      var c = document.createElement('canvas'); c.width = Math.round(bmp.width*k); c.height = Math.round(bmp.height*k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      foto = c; angoli = trovaBordi(c);
+      mostra('sRit'); disegnaRitaglio(); lavoro(false);
+    }).catch(function(e){ lavoro(false); R1.toast('Scatto non riuscito'); });
+  }
+  $('scatta').onclick = scatta;
+
+  // ---------- bordi: soglia di Otsu + componente chiara piu' grande ----------
+  function trovaBordi(src){
+    var W = 220, k = W / src.width, H = Math.round(src.height * k);
+    var c = document.createElement('canvas'); c.width = W; c.height = H;
+    var x = c.getContext('2d'); x.filter = 'blur(2px)'; x.drawImage(src, 0, 0, W, H);
+    var d = x.getImageData(0, 0, W, H).data, n = W*H, g = new Uint8Array(n), hist = new Array(256).fill(0), i;
+    for(i = 0; i < n; i++){ g[i] = (d[i*4]*.299 + d[i*4+1]*.587 + d[i*4+2]*.114)|0; hist[g[i]]++; }
+    var sum = 0, sumB = 0, wB = 0, max = 0, soglia = 128;
+    for(i = 0; i < 256; i++) sum += i*hist[i];
+    for(i = 0; i < 256; i++){ wB += hist[i]; if(!wB) continue; var wF = n - wB; if(!wF) break; sumB += i*hist[i];
+      var mB = sumB/wB, mF = (sum - sumB)/wF, v = wB*wF*(mB-mF)*(mB-mF); if(v > max){ max = v; soglia = i; } }
+    var lab = new Int32Array(n), best = -1, bestN = 0, coda = new Int32Array(n), id = 0;
+    for(i = 0; i < n; i++){
+      if(lab[i] || g[i] <= soglia) continue;
+      id++; var testa = 0, fine = 0, cnt = 0; coda[fine++] = i; lab[i] = id;
+      while(testa < fine){ var p = coda[testa++]; cnt++; var px = p % W, py = (p / W)|0;
+        if(px > 0 && !lab[p-1] && g[p-1] > soglia){ lab[p-1] = id; coda[fine++] = p-1; }
+        if(px < W-1 && !lab[p+1] && g[p+1] > soglia){ lab[p+1] = id; coda[fine++] = p+1; }
+        if(py > 0 && !lab[p-W] && g[p-W] > soglia){ lab[p-W] = id; coda[fine++] = p-W; }
+        if(py < H-1 && !lab[p+W] && g[p+W] > soglia){ lab[p+W] = id; coda[fine++] = p+W; } }
+      if(cnt > bestN){ bestN = cnt; best = id; }
+    }
+    var dflt = [[.08,.08],[.92,.08],[.92,.92],[.08,.92]].map(function(a){ return [a[0]*src.width, a[1]*src.height]; });
+    if(best < 0 || bestN < n*.12 || bestN > n*.97) return dflt;
+    var tl = [0,0,1e9], tr = [0,0,-1e9], br = [0,0,-1e9], bl = [0,0,1e9];
+    for(i = 0; i < n; i++){ if(lab[i] !== best) continue; var X = i % W, Y = (i / W)|0, s = X+Y, df = X-Y;
+      if(s < tl[2]) tl = [X,Y,s]; if(s > br[2]) br = [X,Y,s]; if(df > tr[2]) tr = [X,Y,df]; if(df < bl[2]) bl = [X,Y,df]; }
+    var q = [tl,tr,br,bl].map(function(a){ return [a[0]/k, a[1]/k]; });
+    // se il quadrilatero e' degenere torno al rettangolo
+    var area = Math.abs((q[0][0]*q[1][1]-q[1][0]*q[0][1])+(q[1][0]*q[2][1]-q[2][0]*q[1][1])+(q[2][0]*q[3][1]-q[3][0]*q[2][1])+(q[3][0]*q[0][1]-q[0][0]*q[3][1]))/2;
+    return area < src.width*src.height*.1 ? dflt : q;
+  }
+
+  // ---------- ritaglio con maniglie ----------
+  var scala = 1;
+  function disegnaRitaglio(){
+    var cv = $('cvRit'), z = $('zonaRit');
+    var mw = z.clientWidth, mh = z.clientHeight;
+    scala = Math.min(mw / foto.width, mh / foto.height);
+    cv.width = Math.round(foto.width*scala); cv.height = Math.round(foto.height*scala);
+    var x = cv.getContext('2d'); x.drawImage(foto, 0, 0, cv.width, cv.height);
+    x.fillStyle = 'rgba(0,0,0,.45)'; x.beginPath(); x.rect(0,0,cv.width,cv.height);
+    x.moveTo(angoli[0][0]*scala, angoli[0][1]*scala); for(var i = 3; i >= 0; i--) x.lineTo(angoli[i][0]*scala, angoli[i][1]*scala);
+    x.fill('evenodd');
+    x.strokeStyle = '#f5a524'; x.lineWidth = 2; x.beginPath(); angoli.forEach(function(a, i){ x[i ? 'lineTo' : 'moveTo'](a[0]*scala, a[1]*scala); }); x.closePath(); x.stroke();
+    z.querySelectorAll('.maniglia').forEach(function(m){ m.remove(); });
+    var r = cv.getBoundingClientRect(), rz = z.getBoundingClientRect();
+    angoli.forEach(function(a, i){
+      var m = document.createElement('div'); m.className = 'maniglia';
+      m.style.left = (r.left - rz.left + a[0]*scala)+'px'; m.style.top = (r.top - rz.top + a[1]*scala)+'px';
+      m.onpointerdown = function(e){
+        m.setPointerCapture(e.pointerId);
+        m.onpointermove = function(ev){
+          var nx = (ev.clientX - r.left)/scala, ny = (ev.clientY - r.top)/scala;
+          angoli[i] = [Math.max(0, Math.min(foto.width, nx)), Math.max(0, Math.min(foto.height, ny))];
+          disegnaRitaglio();
+        };
+        m.onpointerup = function(){ m.onpointermove = null; };
+      };
+      z.appendChild(m);
+    });
+    document.querySelectorAll('#filtri button').forEach(function(b){ b.classList.toggle('attivo', b.dataset.f === filtro); });
+  }
+  window.addEventListener('resize', function(){ if(schermo === 'sRit' && foto) disegnaRitaglio(); });
+  $('rifai').onclick = function(){ mostra('sCam'); };
+  $('tuttaFoto').onclick = function(){ angoli = [[0,0],[foto.width,0],[foto.width,foto.height],[0,foto.height]]; disegnaRitaglio(); };
+  document.querySelectorAll('#filtri button').forEach(function(b){ b.onclick = function(){ filtro = b.dataset.f; R1.salva('scan.filtro', filtro); disegnaRitaglio(); }; });
+  $('tieni').onclick = function(){
+    lavoro(true, 'Raddrizzo…');
+    setTimeout(function(){
+      try{
+        var out = raddrizza(foto, angoli); applicaFiltro(out, filtro);
+        out.toBlob(function(b){
+          pagine.push({blob:b, url:URL.createObjectURL(b), w:out.width, h:out.height});
+          lavoro(false); R1.vibra(40); mostra('sDoc');
+        }, 'image/jpeg', .85);
+      }catch(e){ lavoro(false); R1.toast('Errore: '+e.message); }
+    }, 30);
+  };
+
+  // omografia: dai 4 punti del rettangolo d'arrivo ai 4 angoli della foto
+  function omografia(da, a){
+    var A = [], b = [], i;
+    for(i = 0; i < 4; i++){
+      var x = da[i][0], y = da[i][1], u = a[i][0], v = a[i][1];
+      A.push([x, y, 1, 0, 0, 0, -u*x, -u*y]); b.push(u);
+      A.push([0, 0, 0, x, y, 1, -v*x, -v*y]); b.push(v);
+    }
+    // eliminazione di Gauss
+    for(var c = 0; c < 8; c++){
+      var piv = c; for(i = c+1; i < 8; i++) if(Math.abs(A[i][c]) > Math.abs(A[piv][c])) piv = i;
+      var t = A[c]; A[c] = A[piv]; A[piv] = t; t = b[c]; b[c] = b[piv]; b[piv] = t;
+      for(i = c+1; i < 8; i++){ var f = A[i][c]/A[c][c]; for(var j = c; j < 8; j++) A[i][j] -= f*A[c][j]; b[i] -= f*b[c]; }
+    }
+    var h = new Array(8);
+    for(i = 7; i >= 0; i--){ var s = b[i]; for(var j2 = i+1; j2 < 8; j2++) s -= A[i][j2]*h[j2]; h[i] = s/A[i][i]; }
+    return h.concat([1]);
+  }
+  function dist(p, q){ return Math.hypot(p[0]-q[0], p[1]-q[1]); }
+  function raddrizza(src, q){
+    var w = Math.max(dist(q[0], q[1]), dist(q[3], q[2])), h = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
+    var k = Math.min(1, 2000 / Math.max(w, h)); w = Math.round(w*k); h = Math.round(h*k);
+    var H = omografia([[0,0],[w,0],[w,h],[0,h]], q);
+    var sd = src.getContext('2d').getImageData(0, 0, src.width, src.height).data, SW = src.width, SH = src.height;
+    var out = document.createElement('canvas'); out.width = w; out.height = h;
+    var ox = out.getContext('2d'), od = ox.createImageData(w, h), o = od.data;
+    for(var y = 0; y < h; y++){
+      for(var x = 0; x < w; x++){
+        var den = H[6]*x + H[7]*y + 1, u = (H[0]*x + H[1]*y + H[2])/den, v = (H[3]*x + H[4]*y + H[5])/den;
+        var x0 = Math.floor(u), y0 = Math.floor(v), fx = u - x0, fy = v - y0, di = (y*w + x)*4;
+        if(x0 < 0 || y0 < 0 || x0 >= SW-1 || y0 >= SH-1){ o[di] = o[di+1] = o[di+2] = 255; o[di+3] = 255; continue; }
+        var i00 = (y0*SW + x0)*4, i10 = i00 + 4, i01 = i00 + SW*4, i11 = i01 + 4;
+        for(var ch = 0; ch < 3; ch++){
+          o[di+ch] = (sd[i00+ch]*(1-fx) + sd[i10+ch]*fx)*(1-fy) + (sd[i01+ch]*(1-fx) + sd[i11+ch]*fx)*fy;
+        }
+        o[di+3] = 255;
+      }
+    }
+    ox.putImageData(od, 0, 0);
+    return out;
+  }
+  // "Documento": divido per lo sfondo sfocato -> carta bianca, inchiostro nitido. "B/N": in piu' soglia.
+  function applicaFiltro(c, f){
+    if(f === 'col') return;
+    var w = c.width, h = c.height, x = c.getContext('2d');
+    var bw = Math.max(8, Math.round(w/24)), bh = Math.max(8, Math.round(h/24));
+    var bg = document.createElement('canvas'); bg.width = bw; bg.height = bh;
+    var bx = bg.getContext('2d'); bx.filter = 'blur(2px)'; bx.drawImage(c, 0, 0, bw, bh);
+    var big = document.createElement('canvas'); big.width = w; big.height = h;
+    var gx = big.getContext('2d'); gx.imageSmoothingQuality = 'high'; gx.drawImage(bg, 0, 0, w, h);
+    var B = gx.getImageData(0, 0, w, h).data, im = x.getImageData(0, 0, w, h), d = im.data;
+    for(var i = 0; i < d.length; i += 4){
+      var l = d[i]*.299 + d[i+1]*.587 + d[i+2]*.114, lb = B[i]*.299 + B[i+1]*.587 + B[i+2]*.114 || 1;
+      var r = Math.min(1, l/lb);
+      var v = f === 'bn' ? (r > .78 ? 255 : 0) : 255*Math.pow(Math.max(0, (r - .25)/.75), 1.8);
+      d[i] = d[i+1] = d[i+2] = Math.max(0, Math.min(255, v));
+    }
+    x.putImageData(im, 0, 0);
+  }
+
+  // ---------- documento ----------
+  function nomeFile(){
+    var c = $('cliente').value.trim().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/\s+/g, '-') || 'Scansione';
+    return R1.giorno()+'_'+c+'_'+$('tipo').value.replace(/\s+/g, '-')+'.pdf';
+  }
+  function disegnaDoc(){
+    $('clienti').innerHTML = clienti.map(function(c){ return '<option value="'+R1.esc(c)+'">'; }).join('');
+    $('nomeFile').textContent = pagine.length ? nomeFile()+' · '+pagine.length+(pagine.length === 1 ? ' pagina' : ' pagine') : 'Nessuna pagina';
+    $('miniature').innerHTML = pagine.map(function(p, i){ return '<div style="background-image:url('+p.url+')"><span>'+(i+1)+'</span><button data-del="'+i+'">✕</button></div>'; }).join('');
+    $('miniature').querySelectorAll('[data-del]').forEach(function(b){ b.onclick = function(){ var i = +b.dataset.del; URL.revokeObjectURL(pagine[i].url); pagine.splice(i, 1); disegnaDoc(); aggiornaConta(); }; });
+    $('vaiDoc').textContent = pagine.length; aggiornaConta();
+    $('salvaPdf').disabled = $('condividi').disabled = !pagine.length;
+  }
+  function aggiornaConta(){ var b = $('vaiDoc'); b.textContent = pagine.length; b.style.backgroundImage = pagine.length ? 'url('+pagine[pagine.length-1].url+')' : ''; b.style.color = pagine.length ? 'transparent' : ''; }
+  $('cliente').oninput = $('tipo').onchange = function(){ $('nomeFile').textContent = nomeFile()+' · '+pagine.length+' pag.'; };
+  $('vaiDoc').onclick = function(){ mostra('sDoc'); };
+  $('altraPagina').onclick = function(){ mostra('sCam'); };
+  $('svuota').onclick = function(){ if(pagine.length){ pagine.forEach(function(p){ URL.revokeObjectURL(p.url); }); pagine = []; disegnaDoc(); } };
+
+  // PDF minimo con le pagine JPEG
+  function creaPdf(){
+    return Promise.all(pagine.map(function(p){ return p.blob.arrayBuffer(); })).then(function(bufs){
+      var parti = [], off = 0, xref = [], enc = new TextEncoder();
+      function scrivi(x){ var b = typeof x === 'string' ? enc.encode(x) : x; parti.push(b); off += b.length; }
+      function obj(n, corpo){ xref[n] = off; scrivi(n+' 0 obj\n'); corpo(); scrivi('\nendobj\n'); }
+      var n = pagine.length, kids = [];
+      scrivi('%PDF-1.4\n');
+      for(var i = 0; i < n; i++) kids.push((3 + i*3)+' 0 R');
+      obj(1, function(){ scrivi('<< /Type /Catalog /Pages 2 0 R >>'); });
+      obj(2, function(){ scrivi('<< /Type /Pages /Kids ['+kids.join(' ')+'] /Count '+n+' >>'); });
+      pagine.forEach(function(p, i){
+        var pw = 595.28, ph = +(pw * p.h / p.w).toFixed(2), b = 3 + i*3;
+        var cont = 'q '+pw+' 0 0 '+ph+' 0 0 cm /Im0 Do Q';
+        obj(b, function(){ scrivi('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+pw+' '+ph+'] /Resources << /XObject << /Im0 '+(b+2)+' 0 R >> >> /Contents '+(b+1)+' 0 R >>'); });
+        obj(b+1, function(){ scrivi('<< /Length '+cont.length+' >>\nstream\n'+cont+'\nendstream'); });
+        obj(b+2, function(){ scrivi('<< /Type /XObject /Subtype /Image /Width '+p.w+' /Height '+p.h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+bufs[i].byteLength+' >>\nstream\n'); scrivi(new Uint8Array(bufs[i])); scrivi('\nendstream'); });
+      });
+      var tot = 3 + n*3, x0 = off, s = 'xref\n0 '+tot+'\n0000000000 65535 f \n';
+      for(var j = 1; j < tot; j++) s += String(xref[j]).padStart(10, '0')+' 00000 n \n';
+      s += 'trailer\n<< /Size '+tot+' /Root 1 0 R >>\nstartxref\n'+x0+'\n%%EOF\n';
+      scrivi(s);
+      return new File(parti, nomeFile(), {type:'application/pdf'});
+    });
+  }
+  function ricordaCliente(){ var c = $('cliente').value.trim(); if(!c) return; clienti = [c].concat(clienti.filter(function(x){ return x !== c; })).slice(0, 30); R1.salva('scan.clienti', clienti); }
+  $('salvaPdf').onclick = function(){
+    creaPdf().then(function(f){ ricordaCliente(); return R1.salvaFile(f); })
+      .then(function(){ R1.toast('Salvato in Download'); R1.vibra(40); })
+      .catch(function(e){ R1.toast('Non salvato: '+e.message); });
+  };
+  $('condividi').onclick = function(){
+    creaPdf().then(function(f){ ricordaCliente(); return R1.condividiFile(f); })
+      .then(function(r){ if(r === 'salvato') R1.toast('Salvato in Download'); })
+      .catch(function(){});
+  };
+
+  // ---------- QR ----------
+  var qrTimer;
+  $('modoQr').onclick = function(){
+    modoQr = !modoQr; $('modoQr').classList.toggle('primario', modoQr); $('titolo').textContent = modoQr ? 'Leggi QR' : 'Scanner';
+    $('cornice').style.inset = modoQr ? '22%' : '7%'; $('qrEsito').style.display = 'none';
+    if(schermo !== 'sCam') mostra('sCam');
+    clearInterval(qrTimer);
+    if(!modoQr) return;
+    if(!('BarcodeDetector' in window)){ R1.toast('Questo browser non legge i QR'); return; }
+    rilevatore = rilevatore || new BarcodeDetector({formats:['qr_code','ean_13','code_128','data_matrix']});
+    qrTimer = setInterval(function(){
+      var v = $('video'); if(!v.videoWidth) return;
+      rilevatore.detect(v).then(function(r){
+        if(!r.length) return;
+        var t = r[0].rawValue, e = $('qrEsito');
+        if(e.dataset.v === t && e.style.display === 'block') return;
+        e.dataset.v = t; R1.bip(1500,.08); R1.vibra(40);
+        var link = /^https?:\/\//i.test(t);
+        e.innerHTML = '<div>'+R1.esc(t)+'</div><div class="pulsanti" style="margin-top:.5em">'+(link ? '<button class="primario" id="qrApri">Apri</button>' : '')+'<button class="fantasma" id="qrCopia">Copia</button></div>';
+        e.style.display = 'block';
+        if($('qrApri')) $('qrApri').onclick = function(){ R1.apri(t); };
+        $('qrCopia').onclick = function(){ navigator.clipboard.writeText(t).then(function(){ R1.toast('Copiato'); }); };
+      }).catch(function(){});
+    }, 400);
+  };
+
+  // ---------- rotella e tasto ----------
+  R1.ok(function(){ if(schermo === 'sCam') scatta(); else if(schermo === 'sRit') $('tieni').click(); else mostra('sCam'); });
+  R1.giu(function(){ if(schermo === 'sRit'){ var f = ['doc','bn','col'], i = (f.indexOf(filtro)+1)%3; filtro = f[i]; R1.salva('scan.filtro', filtro); disegnaRitaglio(); } else if(schermo === 'sDoc') document.querySelector('#sDoc .corpo').scrollBy({top:90, behavior:'smooth'}); });
+  R1.su(function(){ if(schermo === 'sRit'){ var f = ['doc','bn','col'], i = (f.indexOf(filtro)+2)%3; filtro = f[i]; R1.salva('scan.filtro', filtro); disegnaRitaglio(); } else if(schermo === 'sDoc') document.querySelector('#sDoc .corpo').scrollBy({top:-90, behavior:'smooth'}); });
+  R1.indietro(function(){ if(schermo !== 'sCam') mostra('sCam'); });
+
+  window.__scan = {trovaBordi:trovaBordi, raddrizza:raddrizza, applicaFiltro:applicaFiltro, omografia:omografia, creaPdf:creaPdf, pagine:function(){ return pagine; }, nomeFile:nomeFile};
+  avviaCam();
+})();
+</script>
+</body>
+</html>

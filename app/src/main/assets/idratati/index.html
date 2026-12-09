@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1630">
+<title>Idratati Cruscotto</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="../common/r1.css">
+<style>
+  #accesso{display:none} #app{display:none}
+  .numeri{display:grid;grid-template-columns:1fr 1fr;gap:.5em}
+  .numeri .scheda{margin:0;padding:.6em .7em}
+  .numeri .grande{font-size:1.9em}
+  .delta{font-size:.72em;font-weight:700}
+  .voce{background:var(--navy2);border:1px solid var(--riga);border-radius:var(--raggio);margin-bottom:.55em;overflow:hidden}
+  .voce img{width:100%;max-height:200px;object-fit:cover;display:block;background:#000}
+  .voce .dentro{padding:.6em .7em}
+  .voce .tipo{font-size:.68em;text-transform:uppercase;letter-spacing:.08em;font-weight:800}
+  .voce .titolo{font-weight:700;margin:.15em 0}
+  .voce .testo{font-size:.88em;line-height:1.35;color:#d4dcec;white-space:pre-wrap;word-break:break-word}
+  .voce .pulsanti{margin-top:.55em}
+  .voce .pulsanti button{padding:.5em .4em;font-size:.85em}
+  .fette .riga span:first-child{color:var(--smorto)}
+  .stelle{color:var(--ambra);letter-spacing:1px}
+  .aggiornato{font-size:.68em;color:var(--smorto);text-align:center;margin-top:.3em}
+  .tab-dist{margin-left:.3em}
+</style>
+</head>
+<body>
+<div class="testata"><div class="punto" id="spia"></div><h1>Idratati</h1><button id="aggiorna" class="fantasma" aria-label="Aggiorna">↻</button></div>
+
+<div id="accesso" class="corpo">
+  <div class="scheda">
+    <h2>Accesso amministratore</h2>
+    <p class="piccolo">Le stesse credenziali di idratati.it/admin. Restano solo su questo dispositivo.</p>
+    <form id="formAccesso" autocomplete="on">
+      <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+      <div class="pulsanti" style="margin-top:.8em"><button class="primario" type="submit">Entra</button></div>
+    </form>
+    <div id="erroreAccesso" class="rosso piccolo" style="margin-top:.6em"></div>
+  </div>
+</div>
+
+<div id="app">
+  <div class="schede-tab" id="tabs">
+    <button data-t="oggi" class="attivo">Oggi</button>
+    <button data-t="mesi">Mesi</button>
+    <button data-t="davedere">Da vedere<span class="distintivo tab-dist" id="dist" style="display:none"></span></button>
+    <button data-t="store">Play Store</button>
+    <button data-t="altro">Altro</button>
+  </div>
+  <div class="corpo" id="vista"></div>
+</div>
+
+<script src="../common/r1.js"></script>
+<script>
+(function(){
+  var URL_SB = 'https://usaagxlsqmxbcagiwnoz.supabase.co';
+  var CHIAVE = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVzYWFneGxzcW14YmNhZ2l3bm96Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUxNDU4NjYsImV4cCI6MjEwMDcyMTg2Nn0.IijyrG7pPtn-9E168xVeVIX8mdHUAWDEOHTq998wFHA';
+  var PLAY = 'https://play.google.com/store/apps/details?id=it.idratati.app';
+  var $ = function(id){ return document.getElementById(id); };
+  var sess = R1.leggi('idr.sessione', null);
+  var tab = 'oggi', dati = {}, nomi = {}, visti = R1.leggi('idr.visti', null);
+  var TABS = ['oggi','mesi','davedere','store','altro'];
+
+  // ---------- accesso ----------
+  function token(){
+    if(!sess) return Promise.reject(new Error('accesso'));
+    if(sess.scade - 60 > Date.now()/1000) return Promise.resolve(sess.access_token);
+    return fetch(URL_SB+'/auth/v1/token?grant_type=refresh_token', {method:'POST', headers:{apikey:CHIAVE,'Content-Type':'application/json'}, body:JSON.stringify({refresh_token:sess.refresh_token})})
+      .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error('accesso'); return j; }); })
+      .then(salvaSess).then(function(){ return sess.access_token; });
+  }
+  function salvaSess(j){ sess = {access_token:j.access_token, refresh_token:j.refresh_token, scade:Math.floor(Date.now()/1000) + (j.expires_in||3600)}; R1.salva('idr.sessione', sess); }
+  function api(path, opt){
+    opt = opt || {};
+    return token().then(function(t){
+      var h = Object.assign({apikey:CHIAVE, Authorization:'Bearer '+t, 'Content-Type':'application/json'}, opt.headers || {});
+      return fetch(URL_SB + path, Object.assign({}, opt, {headers:h}));
+    }).then(function(r){
+      if(r.status === 401){ esci(); throw new Error('Sessione scaduta'); }
+      if(!r.ok) return r.text().then(function(t){ throw new Error(t || ('Errore '+r.status)); });
+      return r.status === 204 ? null : r.text().then(function(t){ return t ? JSON.parse(t) : null; });
+    });
+  }
+  var sel = function(q){ return api('/rest/v1/'+q); };
+  var patch = function(t, f, b){ return api('/rest/v1/'+t+'?'+f, {method:'PATCH', body:JSON.stringify(b), headers:{Prefer:'return=minimal'}}); };
+  var cancella = function(t, f){ return api('/rest/v1/'+t+'?'+f, {method:'DELETE'}); };
+  var rpc = function(n, b){ return api('/rest/v1/rpc/'+n, {method:'POST', body:JSON.stringify(b||{})}); };
+
+  $('formAccesso').onsubmit = function(e){
+    e.preventDefault(); $('erroreAccesso').textContent = '';
+    fetch(URL_SB+'/auth/v1/token?grant_type=password', {method:'POST', headers:{apikey:CHIAVE,'Content-Type':'application/json'}, body:JSON.stringify({email:$('email').value.trim(), password:$('pw').value})})
+      .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error_description || j.msg || 'Accesso non riuscito'); return j; }); })
+      .then(function(j){ salvaSess(j); $('pw').value=''; return sel('admins?select=user_id'); })
+      .then(function(a){ if(!a || !a.length){ esci(); throw new Error('Questo account non è amministratore.'); } avvia(); })
+      .catch(function(err){ $('erroreAccesso').textContent = err.message; });
+  };
+  function esci(){ sess = null; localStorage.removeItem('idr.sessione'); $('app').style.display='none'; $('accesso').style.display='block'; }
+
+  // ---------- dati ----------
+  function giornoMeno(n){ var d = new Date(); d.setDate(d.getDate()-n); return R1.giorno(d); }
+  function carica(){
+    $('spia').style.background = 'var(--smorto)';
+    var da = giornoMeno(400);
+    return Promise.all([
+      sel('visite?select=giorno,dispositivo,quante&giorno=gte.'+da+'&order=giorno.asc'),
+      sel('visite_dettaglio?select=giorno,dimensione,valore,quante&giorno=gte.'+giornoMeno(60)),
+      sel('submissions?select=id,lat,lon,kind,name,note,photo_path,created_at,device&state=eq.pending&order=created_at.desc&limit=50'),
+      sel('problemi?select=id,target,motivo,nota,photo_url,created_at&stato=eq.aperto&order=created_at.desc&limit=50'),
+      sel('photos?select=id,target,url,firma,created_at&approved=eq.false&order=created_at.desc&limit=50'),
+      sel('reports?select=id,target,status,note,photo_url,created_at&approved=eq.false&order=created_at.desc&limit=50'),
+      sel('reviews?select=id,target,findability,cleanliness,taste,temperature,comment,created_at,approved&order=created_at.desc&limit=30'),
+      sel('submissions?select=id&state=eq.approved'),
+      sel('fountains?select=id&hidden=eq.false')
+    ]).then(function(r){
+      dati = {visite:r[0]||[], det:r[1]||[], proposte:r[2]||[], problemi:r[3]||[], foto:r[4]||[], guasti:r[5]||[], recensioni:r[6]||[], approvate:(r[7]||[]).length, fontane:(r[8]||[]).length, ora:new Date()};
+      var targets = {};
+      [].concat(dati.problemi, dati.foto, dati.guasti, dati.recensioni).forEach(function(x){ if(x.target) targets[x.target] = 1; });
+      var lista = Object.keys(targets).filter(function(t){ return !nomi.hasOwnProperty(t); });
+      if(!lista.length) return;
+      return sel('punti?select=target,nome,citta&target=in.('+lista.map(function(t){ return '"'+t.replace(/"/g,'')+'"'; }).join(',')+')').then(function(p){
+        (p||[]).forEach(function(x){ nomi[x.target] = (x.nome || 'Fontanella') + (x.citta ? ' · '+x.citta : ''); });
+      }).catch(function(){});
+    }).then(function(){
+      $('spia').style.background = 'var(--verde)';
+      controllaNovita(); disegna();
+    }).catch(function(e){
+      $('spia').style.background = 'var(--rosso)';
+      if(e.message !== 'accesso') R1.toast(e.message.slice(0, 80));
+    });
+  }
+  function daVedere(){ return dati.proposte ? dati.proposte.length + dati.problemi.length + dati.foto.length + dati.guasti.length : 0; }
+  function idDaVedere(){ return [].concat(dati.proposte||[], dati.problemi||[], dati.foto||[], dati.guasti||[]).map(function(x){ return x.id; }); }
+  function controllaNovita(){
+    var ids = idDaVedere(), n = daVedere();
+    $('dist').style.display = n ? '' : 'none'; $('dist').textContent = n;
+    if(visti){
+      var nuovi = ids.filter(function(i){ return visti.indexOf(i) === -1; });
+      if(nuovi.length){ R1.bip(1046, .15); setTimeout(function(){ R1.bip(1318, .2); }, 170); R1.vibra([80,60,80]); R1.toast(nuovi.length === 1 ? 'Nuova cosa da vedere' : nuovi.length+' novità da vedere', 3500); }
+    }
+    visti = ids; R1.salva('idr.visti', visti);
+  }
+
+  // ---------- viste ----------
+  function somma(filtro){ return (dati.visite||[]).filter(filtro).reduce(function(a, v){ return a + v.quante; }, 0); }
+  function perGiorno(g){ return somma(function(v){ return v.giorno === g; }); }
+  function quandoFa(s){
+    var d = (Date.now() - new Date(s).getTime())/1000;
+    if(d < 60) return 'adesso'; if(d < 3600) return Math.floor(d/60)+' min fa'; if(d < 86400) return Math.floor(d/3600)+' h fa';
+    return Math.floor(d/86400)+' g fa';
+  }
+  function barre(valori, etichette, evidenzia){
+    var max = Math.max.apply(null, valori.concat([1]));
+    return '<div class="barre">'+valori.map(function(v, i){ return '<div class="'+(i === evidenzia ? 'oggi' : '')+'" style="height:'+(v/max*100)+'%" title="'+v+'"></div>'; }).join('')+'</div>'+
+      '<div class="assi"><span>'+etichette[0]+'</span><span>'+etichette[1]+'</span></div>';
+  }
+  function delta(a, b){ if(!b) return ''; var p = Math.round((a-b)/b*100); return '<span class="delta '+(p>=0?'verde':'rosso')+'">'+(p>=0?'▲':'▼')+' '+Math.abs(p)+'%</span>'; }
+
+  function vOggi(){
+    var oggi = R1.giorno(), ieri = giornoMeno(1);
+    var vo = perGiorno(oggi), vi = perGiorno(ieri);
+    var s7 = somma(function(v){ return v.giorno > giornoMeno(7); }), s7p = somma(function(v){ return v.giorno > giornoMeno(14) && v.giorno <= giornoMeno(7); });
+    var mese = oggi.slice(0,7), s30 = somma(function(v){ return v.giorno.slice(0,7) === mese; });
+    var dm = new Date(); dm.setDate(1); dm.setMonth(dm.getMonth()-1); var mp = R1.giorno(dm).slice(0,7);
+    var giornoMese = new Date().getDate();
+    var smp = somma(function(v){ return v.giorno.slice(0,7) === mp && +v.giorno.slice(8) <= giornoMese; });
+    var vals = [], i; for(i = 29; i >= 0; i--) vals.push(perGiorno(giornoMeno(i)));
+    var tel = somma(function(v){ return v.giorno === oggi && v.dispositivo === 'telefono'; });
+    var h = '<div class="numeri">'+
+      '<div class="scheda"><h2>Oggi</h2><div class="grande ambra">'+R1.num(vo)+'</div>'+delta(vo, vi)+' <span class="piccolo">ieri '+vi+'</span></div>'+
+      '<div class="scheda"><h2>7 giorni</h2><div class="grande">'+R1.num(s7)+'</div>'+delta(s7, s7p)+'</div>'+
+      '<div class="scheda"><h2>Questo mese</h2><div class="grande">'+R1.num(s30)+'</div>'+delta(s30, smp)+' <span class="piccolo">vs stesso periodo</span></div>'+
+      '<div class="scheda"><h2>Da vedere</h2><div class="grande '+(daVedere() ? 'rosso' : 'verde')+'">'+daVedere()+'</div><span class="piccolo">'+dati.proposte.length+' proposte</span></div>'+
+      '</div>';
+    h += '<div class="scheda" style="margin-top:.5em"><h2>Visite · ultimi 30 giorni</h2>'+barre(vals, [giornoMeno(29).slice(8)+'/'+giornoMeno(29).slice(5,7), 'oggi'], 29)+'</div>';
+    h += '<div class="scheda fette"><h2>Oggi</h2>'+
+      '<div class="riga"><span>Da telefono</span><span>'+tel+'</span></div>'+
+      '<div class="riga"><span>Da computer</span><span>'+(vo - tel)+'</span></div>'+fetta('modo', 30)+'</div>';
+    h += '<div class="aggiornato">Aggiornato '+dati.ora.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})+' · ruota per cambiare scheda</div>';
+    return h;
+  }
+  function fetta(dim, giorni){
+    var da = giornoMeno(giorni), tot = {}, t = 0;
+    (dati.det||[]).forEach(function(d){ if(d.dimensione === dim && d.giorno > da){ tot[d.valore] = (tot[d.valore]||0) + d.quante; t += d.quante; } });
+    var ET = {app:'App installata', browser:'Browser', google:'Google', motore:'Altro motore', social:'Social', sito:'Altro sito', diretto:'Diretto', android:'Android', ios:'iPhone/iPad', windows:'Windows', mac:'Mac', linux:'Linux', altro:'Altro', telefono:'Telefono', computer:'Computer', tablet:'Tablet'};
+    return Object.keys(tot).sort(function(a,b){ return tot[b]-tot[a]; }).map(function(k){
+      return '<div class="riga"><span>'+(ET[k]||R1.esc(k))+' <span class="piccolo">· '+giorni+' g</span></span><span>'+tot[k]+' <span class="piccolo">'+Math.round(tot[k]/(t||1)*100)+'%</span></span></div>';
+    }).join('');
+  }
+  function vMesi(){
+    var mesi = {}; (dati.visite||[]).forEach(function(v){ var m = v.giorno.slice(0,7); mesi[m] = (mesi[m]||0) + v.quante; });
+    var chiavi = Object.keys(mesi).sort().slice(-12);
+    var NOMI = ['gen','feb','mar','apr','mag','giu','lug','ago','set','ott','nov','dic'];
+    var h = '<div class="scheda"><h2>Visite per mese</h2>'+(chiavi.length ? barre(chiavi.map(function(k){ return mesi[k]; }), [NOMI[+chiavi[0].slice(5)-1]+' '+chiavi[0].slice(2,4), 'ora'], chiavi.length-1) : '<div class="vuoto">Nessun dato</div>')+'</div>';
+    h += '<div class="scheda">'+chiavi.slice().reverse().map(function(k){ return '<div class="riga"><span>'+NOMI[+k.slice(5)-1]+' '+k.slice(0,4)+'</span><span>'+R1.num(mesi[k])+'</span></div>'; }).join('')+'</div>';
+    h += '<div class="scheda fette"><h2>Da dove arrivano</h2>'+fetta('provenienza', 30)+'</div>';
+    h += '<div class="scheda fette"><h2>Sistema</h2>'+fetta('sistema', 30)+'</div>';
+    return h;
+  }
+  function vDaVedere(){
+    var h = '';
+    if(!daVedere()) h += '<div class="vuoto">✓ Tutto in ordine, niente da approvare.</div>';
+    dati.proposte.forEach(function(p){
+      var img = p.photo_path ? URL_SB+'/storage/v1/object/public/photos/'+p.photo_path : '';
+      h += '<div class="voce">'+(img ? '<img loading="lazy" src="'+R1.esc(img)+'" alt="">' : '')+'<div class="dentro">'+
+        '<div class="tipo ambra">Nuova '+(p.kind === 'casa' ? 'casa dell\'acqua' : 'fontanella')+' proposta</div>'+
+        '<div class="titolo">'+R1.esc(p.name || 'Senza nome')+'</div>'+
+        (p.note ? '<div class="testo">'+R1.esc(p.note)+'</div>' : '')+
+        '<div class="piccolo">'+quandoFa(p.created_at)+' · <a style="color:var(--ambra2)" href="https://www.google.com/maps?q='+p.lat+','+p.lon+'" onclick="event.preventDefault();R1.apri(this.href)">mappa</a></div>'+
+        '<div class="pulsanti"><button class="primario" data-az="appr-prop" data-id="'+p.id+'">Approva</button><button class="pericolo" data-az="rif-prop" data-id="'+p.id+'">Rifiuta</button></div></div></div>';
+    });
+    dati.problemi.forEach(function(p){
+      h += '<div class="voce">'+(p.photo_url ? '<img loading="lazy" src="'+R1.esc(p.photo_url)+'" alt="">' : '')+'<div class="dentro">'+
+        '<div class="tipo rosso">Segnalazione · '+R1.esc(p.motivo)+'</div>'+
+        '<div class="titolo">'+R1.esc(nomi[p.target] || p.target)+'</div>'+
+        (p.nota ? '<div class="testo">'+R1.esc(p.nota)+'</div>' : '')+
+        '<div class="piccolo">'+quandoFa(p.created_at)+'</div>'+
+        '<div class="pulsanti"><button class="primario" data-az="ris-prob" data-id="'+p.id+'">Risolto</button><button class="fantasma" data-az="ign-prob" data-id="'+p.id+'">Ignora</button></div></div></div>';
+    });
+    dati.guasti.forEach(function(p){
+      var ET = {broken:'guasta', missing:'non c\'è più', ok:'funziona', works:'funziona'};
+      h += '<div class="voce">'+(p.photo_url ? '<img loading="lazy" src="'+R1.esc(p.photo_url)+'" alt="">' : '')+'<div class="dentro">'+
+        '<div class="tipo rosso">Stato da confermare · '+(ET[p.status]||p.status)+'</div>'+
+        '<div class="titolo">'+R1.esc(nomi[p.target] || p.target)+'</div>'+
+        (p.note ? '<div class="testo">'+R1.esc(p.note)+'</div>' : '')+
+        '<div class="piccolo">'+quandoFa(p.created_at)+'</div>'+
+        '<div class="pulsanti"><button class="primario" data-az="appr-gua" data-id="'+p.id+'">Pubblica</button><button class="pericolo" data-az="del-gua" data-id="'+p.id+'">Scarta</button></div></div></div>';
+    });
+    dati.foto.forEach(function(p){
+      h += '<div class="voce"><img loading="lazy" src="'+R1.esc(p.url)+'" alt=""><div class="dentro">'+
+        '<div class="tipo ambra">Foto da approvare</div>'+
+        '<div class="titolo">'+R1.esc(nomi[p.target] || p.target)+'</div>'+
+        '<div class="piccolo">'+(p.firma ? 'di '+R1.esc(p.firma)+' · ' : '')+quandoFa(p.created_at)+'</div>'+
+        '<div class="pulsanti"><button class="primario" data-az="appr-foto" data-id="'+p.id+'">Pubblica</button><button class="pericolo" data-az="del-foto" data-id="'+p.id+'">Elimina</button></div></div></div>';
+    });
+    return h;
+  }
+  function vStore(){
+    var h = '<div class="scheda" id="playBox"><h2>Download Play Store</h2><div class="vuoto">Carico…</div></div>';
+    var app30 = 0, oggiApp = 0, oggi = R1.giorno(), da = giornoMeno(30);
+    (dati.det||[]).forEach(function(d){ if(d.dimensione === 'modo' && d.valore === 'app'){ if(d.giorno > da) app30 += d.quante; if(d.giorno === oggi) oggiApp += d.quante; } });
+    h += '<div class="scheda"><h2>Aperture dall\'app installata</h2><div class="griglia2"><div><div class="grande ambra">'+oggiApp+'</div><div class="piccolo">oggi</div></div><div><div class="grande">'+app30+'</div><div class="piccolo">30 giorni</div></div></div></div>';
+    h += '<div class="pulsanti"><button class="fantasma" onclick="R1.apri(\''+PLAY+'\')">Apri la scheda Play Store</button></div>';
+    setTimeout(caricaPlay, 0);
+    return h;
+  }
+  function caricaPlay(){
+    api('/functions/v1/play-stats', {method:'POST', body:'{}'}).then(function(j){
+      var b = $('playBox'); if(!b) return;
+      if(!j || !j.configurato){
+        b.innerHTML = '<h2>Download Play Store</h2><div class="piccolo" style="line-height:1.45">Da collegare: serve l\'accesso ai report della Play Console (account di servizio Google). '+(j && j.motivo ? R1.esc(j.motivo) : '')+'</div>';
+        return;
+      }
+      var g = j.giorni || [], vals = g.slice(-30).map(function(x){ return x.installazioni; });
+      b.innerHTML = '<h2>Download Play Store</h2><div class="griglia2"><div><div class="grande ambra">'+R1.num(j.totale)+'</div><div class="piccolo">utenti totali</div></div><div><div class="grande">'+R1.num(j.attivi)+'</div><div class="piccolo">dispositivi attivi</div></div></div>'+
+        '<div class="riga" style="margin-top:.5em"><span>Ultimo giorno ('+R1.esc((j.ultimo||'').slice(8)+'/'+(j.ultimo||'').slice(5,7))+')</span><span>+'+(g.length ? g[g.length-1].installazioni : 0)+'</span></div>'+
+        '<div class="riga"><span>Ultimi 30 giorni</span><span>+'+vals.reduce(function(a,b){return a+b;},0)+'</span></div>'+
+        (vals.length ? barre(vals, ['30 g fa', j.ultimo ? 'ultimo dato' : ''], vals.length-1) : '')+
+        '<div class="piccolo" style="margin-top:.4em">Google pubblica i dati con qualche giorno di ritardo.</div>';
+    }).catch(function(e){ var b = $('playBox'); if(b) b.innerHTML = '<h2>Download Play Store</h2><div class="piccolo rosso">'+R1.esc(e.message.slice(0,120))+'</div>'; });
+  }
+  function vAltro(){
+    var h = '<div class="scheda"><h2>La mappa</h2><div class="riga"><span>Fontanelle tue pubblicate</span><span>'+dati.fontane+'</span></div><div class="riga"><span>Proposte approvate (totale)</span><span>'+dati.approvate+'</span></div></div>';
+    h += '<div class="scheda"><h2>Ultime recensioni</h2>';
+    if(!dati.recensioni.length) h += '<div class="vuoto">Nessuna</div>';
+    dati.recensioni.slice(0,15).forEach(function(r){
+      var vv = [r.taste, r.cleanliness, r.findability, r.temperature].filter(function(x){ return x; });
+      var m = vv.length ? vv.reduce(function(a,b){ return a+b; },0)/vv.length : 0;
+      h += '<div style="padding:.45em 0;border-bottom:1px dashed var(--riga)"><div class="riga" style="border:0;padding:0"><span>'+R1.esc(nomi[r.target] || 'Fontanella')+'</span><span class="stelle">'+'★★★★★'.slice(0, Math.round(m))+'<span style="color:var(--riga)">'+'★★★★★'.slice(Math.round(m))+'</span></span></div>'+
+        (r.comment ? '<div class="testo piccolo" style="color:#d4dcec">'+R1.esc(r.comment)+'</div>' : '')+
+        '<div class="piccolo">'+quandoFa(r.created_at)+(r.approved ? '' : ' · <span class="rosso">nascosta</span>')+' · <a style="color:var(--ambra2)" data-az="'+(r.approved ? 'nascondi-rec' : 'mostra-rec')+'" data-id="'+r.id+'">'+(r.approved ? 'nascondi' : 'mostra')+'</a></div></div>';
+    });
+    h += '</div><div class="pulsanti"><button class="fantasma" onclick="R1.apri(\'https://idratati.it/admin.html\')">Apri admin completo</button><button class="fantasma" id="esci">Esci</button></div>';
+    return h;
+  }
+  function disegna(){
+    if(!dati.ora) { $('vista').innerHTML = '<div class="vuoto">Carico…</div>'; return; }
+    document.querySelectorAll('#tabs button').forEach(function(b){ b.classList.toggle('attivo', b.dataset.t === tab); });
+    var y = $('vista').scrollTop;
+    $('vista').innerHTML = ({oggi:vOggi, mesi:vMesi, davedere:vDaVedere, store:vStore, altro:vAltro})[tab]();
+    $('vista').scrollTop = y;
+    if($('esci')) $('esci').onclick = function(){ esci(); };
+  }
+  $('vista').addEventListener('click', function(e){
+    var b = e.target.closest('[data-az]'); if(!b) return;
+    var id = b.dataset.id, az = b.dataset.az, ora = new Date().toISOString(), p;
+    b.disabled = true;
+    if(az === 'appr-prop') p = rpc('approve_submission', {sub_id:id});
+    else if(az === 'rif-prop') p = patch('submissions', 'id=eq.'+id, {state:'rejected', reviewed_at:ora});
+    else if(az === 'ris-prob') p = patch('problemi', 'id=eq.'+id, {stato:'risolto', chiuso_il:ora});
+    else if(az === 'ign-prob') p = patch('problemi', 'id=eq.'+id, {stato:'ignorato', chiuso_il:ora});
+    else if(az === 'appr-gua') p = patch('reports', 'id=eq.'+id, {approved:true});
+    else if(az === 'del-gua') p = cancella('reports', 'id=eq.'+id);
+    else if(az === 'appr-foto') p = patch('photos', 'id=eq.'+id, {approved:true});
+    else if(az === 'del-foto') p = cancella('photos', 'id=eq.'+id);
+    else if(az === 'nascondi-rec') p = patch('reviews', 'id=eq.'+id, {approved:false});
+    else if(az === 'mostra-rec') p = patch('reviews', 'id=eq.'+id, {approved:true});
+    if(!p) return;
+    p.then(function(){ R1.toast('Fatto'); R1.vibra(40); return carica(); }).catch(function(err){ b.disabled = false; R1.toast(err.message.slice(0,80)); });
+  });
+  document.querySelectorAll('#tabs button').forEach(function(b){ b.onclick = function(){ tab = b.dataset.t; $('vista').scrollTop = 0; disegna(); }; });
+  $('aggiorna').onclick = function(){ carica(); };
+  function sposta(d){ tab = TABS[(TABS.indexOf(tab) + d + TABS.length) % TABS.length]; $('vista').scrollTop = 0; disegna(); }
+  R1.giu(function(){ var v = $('vista'); if(v.scrollTop + v.clientHeight < v.scrollHeight - 4){ v.scrollBy({top:90, behavior:'smooth'}); } else sposta(1); });
+  R1.su(function(){ var v = $('vista'); if(v.scrollTop > 4){ v.scrollBy({top:-90, behavior:'smooth'}); } else sposta(-1); });
+  R1.ok(function(){ carica(); R1.toast('Aggiorno'); });
+
+  function avvia(){
+    $('accesso').style.display='none'; $('app').style.display='flex'; $('app').style.flexDirection='column'; $('app').style.flex='1'; $('app').style.minHeight='0';
+    disegna(); carica();
+  }
+  setInterval(function(){ if(sess && document.visibilityState === 'visible') carica(); }, 60000);
+  if(sess) avvia(); else $('accesso').style.display='block';
+})();
+</script>
+</body>
+</html>

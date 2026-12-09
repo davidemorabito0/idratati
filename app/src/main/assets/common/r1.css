@@ -1,0 +1,53 @@
+/* Scrivania R1 — stile comune. Blu navy + ambra. Pensato per lo schermo 480x640 del Rabbit R1. */
+:root{
+  --navy:#0a1630; --navy2:#11224a; --navy3:#1a2f5e; --riga:#24396b;
+  --ambra:#f5a524; --ambra2:#ffcf6e; --testo:#eef2f8; --smorto:#8fa0c4;
+  --verde:#35c27a; --rosso:#ff5a5a; --raggio:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--navy);color:var(--testo);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:16px;
+  -webkit-user-select:none;user-select:none;overscroll-behavior:none}
+body{display:flex;flex-direction:column;min-height:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:var(--raggio);background:var(--navy3);padding:.7em 1em;font-weight:600}
+button:active{transform:scale(.97)}
+button.primario{background:var(--ambra);color:#1a1200}
+button.fantasma{background:transparent;border:1px solid var(--riga)}
+button.pericolo{background:#5a1f2a;color:#ffd5d5}
+button:disabled{opacity:.45}
+input,select,textarea{background:var(--navy2);border:1px solid var(--riga);border-radius:10px;padding:.6em .7em;width:100%;-webkit-user-select:text;user-select:text}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--ambra);outline-offset:0}
+label{display:block;font-size:.8em;color:var(--smorto);margin:.6em 0 .25em}
+.testata{display:flex;align-items:center;gap:.5em;padding:.55em .8em;background:var(--navy2);border-bottom:1px solid var(--riga);position:sticky;top:0;z-index:5}
+.testata h1{font-size:1em;margin:0;flex:1;letter-spacing:.02em}
+.testata .punto{width:.55em;height:.55em;border-radius:50%;background:var(--ambra)}
+.testata button{padding:.35em .6em;font-size:.85em}
+.corpo{flex:1;padding:.7em .8em 1.2em;overflow-y:auto}
+.scheda{background:var(--navy2);border:1px solid var(--riga);border-radius:var(--raggio);padding:.75em .85em;margin-bottom:.6em}
+.scheda h2{font-size:.78em;text-transform:uppercase;letter-spacing:.08em;color:var(--smorto);margin:0 0 .4em;font-weight:600}
+.grande{font-size:2.2em;font-weight:800;line-height:1.05;font-variant-numeric:tabular-nums}
+.medio{font-size:1.35em;font-weight:700;font-variant-numeric:tabular-nums}
+.piccolo{font-size:.8em;color:var(--smorto)}
+.smorto{color:var(--smorto)} .ambra{color:var(--ambra)} .verde{color:var(--verde)} .rosso{color:var(--rosso)}
+.riga{display:flex;justify-content:space-between;align-items:baseline;gap:.6em;padding:.32em 0;border-bottom:1px dashed var(--riga)}
+.riga:last-child{border-bottom:0}
+.riga span:last-child{font-variant-numeric:tabular-nums;font-weight:600;text-align:right}
+.griglia2{display:grid;grid-template-columns:1fr 1fr;gap:.6em}
+.pulsanti{display:flex;gap:.5em;flex-wrap:wrap}
+.pulsanti button{flex:1}
+.schede-tab{display:flex;gap:.3em;padding:.45em .6em;background:var(--navy);border-bottom:1px solid var(--riga);overflow-x:auto;position:sticky;top:2.6em;z-index:4}
+.schede-tab button{padding:.35em .7em;font-size:.8em;background:transparent;border:1px solid var(--riga);white-space:nowrap;border-radius:999px}
+.schede-tab button.attivo{background:var(--ambra);color:#1a1200;border-color:var(--ambra)}
+.selezionato{outline:2px solid var(--ambra);outline-offset:-2px}
+.toast{position:fixed;left:50%;bottom:1em;transform:translateX(-50%);background:var(--ambra);color:#1a1200;padding:.55em .9em;border-radius:999px;font-weight:700;font-size:.85em;z-index:99;max-width:90vw;text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.si{opacity:1}
+.interruttore{display:flex;align-items:center;justify-content:space-between;gap:.6em;padding:.45em 0}
+.interruttore input{width:auto;transform:scale(1.35);accent-color:var(--ambra)}
+.vuoto{color:var(--smorto);text-align:center;padding:1.5em .5em;font-size:.9em}
+.distintivo{display:inline-block;min-width:1.5em;padding:.05em .45em;border-radius:999px;background:var(--rosso);color:#fff;font-size:.75em;font-weight:800;text-align:center}
+.barre{display:flex;align-items:flex-end;gap:2px;height:80px;margin-top:.4em}
+.barre div{flex:1;background:var(--navy3);border-radius:3px 3px 0 0;min-height:2px;position:relative}
+.barre div.oggi{background:var(--ambra)}
+.assi{display:flex;justify-content:space-between;font-size:.65em;color:var(--smorto);margin-top:.2em}
+@media (min-width:700px){body{max-width:480px;margin:0 auto;border-left:1px solid var(--riga);border-right:1px solid var(--riga)}}

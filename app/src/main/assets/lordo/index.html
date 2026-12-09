@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1630">
+<title>Lordo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="../common/r1.css">
+<style>
+  .importo{display:flex;align-items:center;gap:.4em;background:var(--navy2);border:2px solid var(--ambra);border-radius:var(--raggio);padding:.35em .7em}
+  .importo span{font-size:1.8em;font-weight:800;color:var(--ambra)}
+  .importo input{border:0;background:transparent;font-size:2em;font-weight:800;padding:.1em 0;outline:none;font-variant-numeric:tabular-nums}
+  .modo{display:flex;background:var(--navy2);border:1px solid var(--riga);border-radius:999px;padding:3px;margin-bottom:.6em}
+  .modo button{flex:1;background:transparent;border-radius:999px;padding:.45em .3em;font-size:.82em}
+  .modo button.attivo{background:var(--ambra);color:#1a1200}
+  .risultato{background:linear-gradient(160deg,#1a2f5e,#11224a);border:1px solid var(--ambra);border-radius:var(--raggio);padding:.8em .9em;margin:.6em 0}
+  .risultato .etichetta{font-size:.75em;color:var(--ambra2);text-transform:uppercase;letter-spacing:.08em}
+  .barra{display:flex;height:12px;border-radius:6px;overflow:hidden;margin:.55em 0 .3em}
+  .barra i{display:block;height:100%}
+  .legenda{display:flex;gap:.8em;font-size:.7em;color:var(--smorto);flex-wrap:wrap}
+  .legenda b{display:inline-block;width:.7em;height:.7em;border-radius:2px;margin-right:.3em;vertical-align:-1px}
+  .storico .riga{font-size:.85em}
+  #impostazioni{display:none}
+  #impostazioni.aperto{display:block}
+  .avviso{font-size:.72em;color:var(--smorto);line-height:1.4;margin-top:.5em}
+</style>
+</head>
+<body>
+<div class="testata"><div class="punto"></div><h1>Netto → Lordo</h1><button id="apriImp" class="fantasma" aria-label="Impostazioni">⚙︎</button></div>
+<div class="corpo">
+  <div class="modo" id="modo">
+    <button data-m="netto" class="attivo">Voglio in tasca</button>
+    <button data-m="lordo">Ho fatturato</button>
+  </div>
+
+  <div class="importo"><span>€</span><input id="cifra" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Importo"></div>
+  <div class="piccolo" style="margin-top:.35em" id="suggerimento">Ruota la rotella per ±10 €</div>
+
+  <div class="risultato" id="ris"></div>
+
+  <div class="scheda">
+    <div class="interruttore"><span>Rivalsa INPS 4% in fattura</span><input type="checkbox" id="rivalsa"></div>
+    <div class="interruttore"><span>Bollo 2 € a carico del cliente</span><input type="checkbox" id="bollo" checked></div>
+    <div class="interruttore"><span>Arrotonda il compenso all'euro</span><input type="checkbox" id="tondo" checked></div>
+  </div>
+
+  <div class="scheda" id="dettaglio"></div>
+
+  <div class="scheda" id="impostazioni">
+    <h2>Parametri</h2>
+    <label for="coeff">Coefficiente di redditività (ATECO 59.11.00)</label>
+    <input id="coeff" inputmode="decimal">
+    <label for="inps">Gestione separata INPS (2026, senza altra cassa)</label>
+    <input id="inps" inputmode="decimal">
+    <label for="imposta">Imposta sostitutiva (dopo i primi 5 anni)</label>
+    <input id="imposta" inputmode="decimal">
+    <label for="anno">Fatturato già incassato quest'anno (per la soglia degli 85.000 €)</label>
+    <input id="anno" inputmode="decimal">
+    <div class="pulsanti" style="margin-top:.7em"><button id="predefiniti" class="fantasma">Valori predefiniti</button></div>
+    <div class="avviso">Stima: i contributi si deducono nell'anno in cui li paghi; il calcolo li considera pagati nello stesso anno, come succede a regime. In forfettario niente IVA e niente ritenuta d'acconto. Sopra 77,47 € va la marca da bollo da 2 €.</div>
+  </div>
+
+  <div class="scheda storico">
+    <h2>Ultimi calcoli</h2>
+    <div id="storico"></div>
+  </div>
+</div>
+
+<script src="../common/r1.js"></script>
+<script>
+(function(){
+  var PRED = {coeff:67, inps:26.07, imposta:15, anno:0};
+  var par = Object.assign({}, PRED, R1.leggi('lordo.par', {}));
+  var stato = Object.assign({modo:'netto', rivalsa:false, bollo:true, tondo:true}, R1.leggi('lordo.stato', {}));
+  var storico = R1.leggi('lordo.storico', []);
+  var $ = function(id){ return document.getElementById(id); };
+
+  function num(v){ if(typeof v === 'number') return v; v = String(v||'').trim().replace(/\s/g,'').replace(/€/g,'');
+    if(v.indexOf(',') !== -1){ v = v.replace(/\./g,'').replace(',', '.'); } return parseFloat(v) || 0; }
+  function arr(n){ return Math.round(n*100)/100; }
+
+  // quota che resta in tasca per ogni euro di ricavo
+  function quota(){
+    var c = par.coeff/100, i = par.inps/100, t = par.imposta/100;
+    return 1 - c*i - c*(1-i)*t;
+  }
+  // dato il compenso (senza rivalsa) calcolo tutto
+  function daCompenso(C){
+    var r = stato.rivalsa ? 0.04 : 0;
+    var c = par.coeff/100, i = par.inps/100, t = par.imposta/100;
+    var riv = arr(C*r), ricavo = arr(C + riv);
+    var bolloServe = ricavo > 77.47;
+    var bolloCliente = bolloServe && stato.bollo ? 2 : 0;
+    var bolloMio = bolloServe && !stato.bollo ? 2 : 0;
+    var reddito = ricavo*c;
+    var inps = arr(reddito*i);
+    var imposta = arr((reddito - inps)*t);
+    var netto = arr(ricavo - inps - imposta - bolloMio);
+    return {compenso:arr(C), rivalsa:riv, ricavo:ricavo, bollo:bolloCliente, bolloMio:bolloMio,
+            totale:arr(ricavo + bolloCliente), reddito:arr(reddito), inps:inps, imposta:imposta, netto:netto};
+  }
+  function daNetto(N){
+    var r = stato.rivalsa ? 0.04 : 0, k = quota();
+    var C = N/(k*(1+r));
+    if(C*(1+r) > 77.47 && !stato.bollo) C = (N+2)/(k*(1+r));
+    if(stato.tondo) C = Math.ceil(C - 1e-9);
+    var x = daCompenso(C);
+    // l'arrotondamento al centesimo puo' lasciare 1 cent sotto: lo recupero
+    var guard = 0;
+    while(!stato.tondo && x.netto < N && guard++ < 5){ C = arr(C + 0.01); x = daCompenso(C); }
+    return x;
+  }
+  function calcola(){
+    var v = num($('cifra').value);
+    if(!v){ return null; }
+    if(stato.modo === 'netto') return daNetto(v);
+    // "ho fatturato": l'importo e' il totale fattura senza bollo (compenso + eventuale rivalsa)
+    var r = stato.rivalsa ? 0.04 : 0;
+    return daCompenso(v/(1+r));
+  }
+
+  function disegna(){
+    document.querySelectorAll('#modo button').forEach(function(b){ b.classList.toggle('attivo', b.dataset.m === stato.modo); });
+    $('rivalsa').checked = stato.rivalsa; $('bollo').checked = stato.bollo; $('tondo').checked = stato.tondo;
+    $('tondo').closest('.interruttore').style.display = stato.modo === 'netto' ? '' : 'none';
+    var x = calcola();
+    if(!x){
+      $('ris').innerHTML = '<div class="etichetta">'+(stato.modo==='netto'?'Scrivi quanto vuoi incassare pulito':'Scrivi quanto hai fatturato')+'</div>';
+      $('dettaglio').innerHTML = '<h2>Dettaglio</h2><div class="vuoto">—</div>';
+      return;
+    }
+    var h = '';
+    if(stato.modo === 'netto'){
+      h += '<div class="etichetta">Da mettere in fattura</div><div class="grande ambra">'+R1.euro(x.compenso)+'</div>';
+      if(x.rivalsa) h += '<div class="piccolo">+ rivalsa INPS 4%: '+R1.euro(x.rivalsa)+'</div>';
+      if(x.bollo) h += '<div class="piccolo">+ bollo: '+R1.euro(x.bollo)+'</div>';
+      h += '<div class="piccolo" style="margin-top:.3em">Totale documento: <b style="color:var(--testo)">'+R1.euro(x.totale)+'</b></div>';
+    } else {
+      h += '<div class="etichetta">Ti resta in tasca</div><div class="grande ambra">'+R1.euro(x.netto)+'</div>';
+      h += '<div class="piccolo">su '+R1.euro(x.ricavo)+' di ricavo</div>';
+    }
+    var tot = x.ricavo || 1;
+    h += '<div class="barra"><i style="width:'+(x.netto/tot*100)+'%;background:var(--verde)"></i><i style="width:'+(x.inps/tot*100)+'%;background:var(--ambra)"></i><i style="width:'+(x.imposta/tot*100)+'%;background:var(--rosso)"></i></div>';
+    h += '<div class="legenda"><span><b style="background:var(--verde)"></b>Netto '+Math.round(x.netto/tot*100)+'%</span><span><b style="background:var(--ambra)"></b>INPS</span><span><b style="background:var(--rosso)"></b>Imposta</span></div>';
+    $('ris').innerHTML = h;
+
+    var d = '<h2>Dettaglio</h2>';
+    d += riga('Compenso', x.compenso);
+    if(x.rivalsa) d += riga('Rivalsa INPS 4%', x.rivalsa);
+    d += riga('Ricavo tassabile', x.ricavo);
+    d += riga('Reddito ('+fmtP(par.coeff)+'%)', x.reddito);
+    d += riga('Contributi INPS '+fmtP(par.inps)+'%', -x.inps);
+    d += riga('Imposta sostitutiva '+fmtP(par.imposta)+'%', -x.imposta);
+    if(x.bolloMio) d += riga('Bollo pagato da te', -x.bolloMio);
+    d += '<div class="riga"><span><b>Netto in tasca</b></span><span class="verde">'+R1.euro(x.netto)+'</span></div>';
+    var anno = num(par.anno);
+    if(anno > 0){
+      var dopo = anno + x.ricavo, resto = 85000 - dopo;
+      d += '<div class="riga"><span>Soglia 85.000 € dopo questa fattura</span><span class="'+(resto < 0 ? 'rosso' : resto < 10000 ? 'ambra' : '')+'">'+(resto >= 0 ? 'restano '+R1.euro(resto) : 'superata di '+R1.euro(-resto))+'</span></div>';
+    }
+    $('dettaglio').innerHTML = d;
+  }
+  function riga(a, v){ return '<div class="riga"><span>'+a+'</span><span class="'+(v<0?'smorto':'')+'">'+(v<0?'− ':'')+R1.euro(Math.abs(v))+'</span></div>'; }
+  function fmtP(p){ return String(p).replace('.', ','); }
+
+  function disegnaStorico(){
+    if(!storico.length){ $('storico').innerHTML = '<div class="vuoto">Ancora niente.</div>'; return; }
+    $('storico').innerHTML = storico.slice(0,8).map(function(s, i){
+      return '<div class="riga" data-i="'+i+'"><span>'+(s.modo==='netto' ? 'Netto '+R1.euro(s.input)+' → fattura' : 'Fattura '+R1.euro(s.input)+' → netto')+'</span><span class="ambra">'+R1.euro(s.modo==='netto' ? s.compenso : s.netto)+'</span></div>';
+    }).join('');
+    $('storico').querySelectorAll('[data-i]').forEach(function(el){
+      el.onclick = function(){ var s = storico[+el.dataset.i]; stato.modo = s.modo; $('cifra').value = String(s.input).replace('.', ','); salvaStato(); disegna(); };
+    });
+  }
+  var tSto;
+  function ricordaCalcolo(){
+    clearTimeout(tSto);
+    tSto = setTimeout(function(){
+      var v = num($('cifra').value), x = calcola(); if(!x) return;
+      if(storico[0] && storico[0].input === v && storico[0].modo === stato.modo) return;
+      storico.unshift({modo:stato.modo, input:v, compenso:x.compenso, netto:x.netto, quando:Date.now()});
+      storico = storico.slice(0, 20); R1.salva('lordo.storico', storico); disegnaStorico();
+    }, 1800);
+  }
+  function salvaStato(){ R1.salva('lordo.stato', stato); }
+
+  $('cifra').addEventListener('input', function(){ disegna(); ricordaCalcolo(); });
+  document.querySelectorAll('#modo button').forEach(function(b){ b.onclick = function(){ stato.modo = b.dataset.m; salvaStato(); disegna(); }; });
+  ['rivalsa','bollo','tondo'].forEach(function(k){ $(k).onchange = function(){ stato[k] = $(k).checked; salvaStato(); disegna(); }; });
+  $('apriImp').onclick = function(){ var s = $('impostazioni'); s.classList.toggle('aperto'); if(s.classList.contains('aperto')) s.scrollIntoView({behavior:'smooth'}); };
+  ['coeff','inps','imposta','anno'].forEach(function(k){
+    $(k).value = String(par[k]).replace('.', ',');
+    $(k).addEventListener('input', function(){ par[k] = num($(k).value); R1.salva('lordo.par', par); disegna(); });
+  });
+  $('predefiniti').onclick = function(){ var a = par.anno; par = Object.assign({}, PRED, {anno:a}); ['coeff','inps','imposta'].forEach(function(k){ $(k).value = String(par[k]).replace('.', ','); }); R1.salva('lordo.par', par); disegna(); R1.toast('Valori 2026 ripristinati'); };
+
+  function passo(d){
+    var v = num($('cifra').value) + d; if(v < 0) v = 0;
+    $('cifra').value = String(Math.round(v*100)/100).replace('.', ',');
+    disegna(); ricordaCalcolo();
+  }
+  // la rotella funziona anche mentre il campo e' attivo
+  window.addEventListener('wheel', function(e){ if(document.activeElement === $('cifra')){ e.preventDefault(); passo(e.deltaY > 0 ? -10 : 10); } }, {passive:false});
+  $('cifra').addEventListener('keydown', function(e){
+    if(e.key === 'ArrowUp'){ e.preventDefault(); passo(10); }
+    if(e.key === 'ArrowDown'){ e.preventDefault(); passo(-10); }
+  });
+  R1.su(function(){ passo(10); });
+  R1.giu(function(){ passo(-10); });
+  R1.ok(function(){ stato.modo = stato.modo === 'netto' ? 'lordo' : 'netto'; salvaStato(); disegna(); });
+
+  // per le prove
+  window.__lordo = {daNetto:daNetto, daCompenso:daCompenso, par:par, stato:stato, quota:quota};
+
+  disegna(); disegnaStorico();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1630">
+<title>Ore</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="../common/r1.css">
+<style>
+  #accesso,#app{display:none}
+  .orologio{text-align:center;padding:.9em .5em .7em;background:linear-gradient(160deg,#1a2f5e,#11224a);border:1px solid var(--riga);border-radius:var(--raggio);margin-bottom:.6em}
+  .orologio.corre{border-color:var(--ambra);box-shadow:0 0 0 1px var(--ambra) inset}
+  .orologio .tempo{font-size:3em;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.02em;line-height:1}
+  .orologio .chi{font-weight:700;margin-top:.35em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .orologio .cliente{font-size:.8em;color:var(--smorto)}
+  .orologio .valore{font-size:.85em;color:var(--ambra2);margin-top:.2em;min-height:1.2em}
+  .tasto{width:100%;padding:.9em;font-size:1.1em;border-radius:var(--raggio)}
+  .lista .el{display:flex;align-items:center;gap:.6em;padding:.6em .7em;border-radius:12px;border:1px solid transparent}
+  .lista .el .nome{flex:1;min-width:0}
+  .lista .el .nome b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  .lista .el .nome small{color:var(--smorto);font-size:.75em}
+  .lista .el .ore{font-variant-numeric:tabular-nums;font-size:.85em;color:var(--smorto)}
+  .lista .el.sel{background:var(--navy3);border-color:var(--ambra)}
+  .lista .el.attivo .ore{color:var(--ambra)}
+  .periodo{display:flex;gap:.3em;margin-bottom:.5em}
+  .periodo button{flex:1;padding:.4em;font-size:.8em;background:transparent;border:1px solid var(--riga);border-radius:999px}
+  .periodo button.attivo{background:var(--ambra);color:#1a1200}
+  .sess{font-size:.82em}
+  .coda{font-size:.72em;color:var(--ambra);text-align:center;margin:.3em 0}
+  dialog{background:var(--navy2);color:var(--testo);border:1px solid var(--riga);border-radius:var(--raggio);width:min(92vw,420px);padding:1em}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+</style>
+</head>
+<body>
+<div class="testata"><div class="punto" id="spia"></div><h1>Ore fatturabili</h1><button id="aggiorna" class="fantasma" aria-label="Aggiorna">↻</button></div>
+
+<div id="accesso" class="corpo">
+  <div class="scheda">
+    <h2>Accedi con FOSS</h2>
+    <p class="piccolo">Uso i tuoi progetti di FOSS e ci salvo le ore. Le credenziali restano su questo dispositivo.</p>
+    <form id="formAccesso">
+      <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+      <div class="pulsanti" style="margin-top:.8em"><button class="primario" type="submit">Entra</button></div>
+    </form>
+    <div id="erroreAccesso" class="rosso piccolo" style="margin-top:.6em"></div>
+    <div class="pulsanti" style="margin-top:.8em"><button class="fantasma" id="senzaFoss">Usa senza FOSS</button></div>
+  </div>
+</div>
+
+<div id="app">
+  <div class="schede-tab" id="tabs">
+    <button data-t="timer" class="attivo">Timer</button>
+    <button data-t="riepilogo">Riepilogo</button>
+    <button data-t="registro">Registro</button>
+  </div>
+  <div class="corpo" id="vista"></div>
+</div>
+
+<dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
+
+<script src="../common/r1.js"></script>
+<script>
+(function(){
+  var URL_SB = 'https://suqpteanvnvvmfujlevi.supabase.co';
+  var CHIAVE = 'sb_publishable_f5Kjp6NHT9yTxr1bhWJjhg_4y72V-Kj';
+  var $ = function(id){ return document.getElementById(id); };
+  var sess = R1.leggi('ore.sessione', null);
+  var locale = R1.leggi('ore.locale', false);       // modalita' senza FOSS
+  var progetti = R1.leggi('ore.progetti', []);       // [{id,nome,cliente}]
+  var tariffe = R1.leggi('ore.tariffe', {});         // id -> euro/ora
+  var extra = R1.leggi('ore.extra', []);             // progetti liberi
+  var corsa = R1.leggi('ore.corsa', null);           // {pid,nome,cliente,inizio,tariffa}
+  var coda = R1.leggi('ore.coda', []);               // sessioni da inviare
+  var tempi = R1.leggi('ore.tempi', []);             // copia locale ultime sessioni
+  var tab = 'timer', selIdx = 0, periodo = 'settimana', tick;
+
+  // ---------- rete ----------
+  function token(){
+    if(!sess) return Promise.reject(new Error('accesso'));
+    if(sess.scade - 60 > Date.now()/1000) return Promise.resolve(sess.access_token);
+    return fetch(URL_SB+'/auth/v1/token?grant_type=refresh_token', {method:'POST', headers:{apikey:CHIAVE,'Content-Type':'application/json'}, body:JSON.stringify({refresh_token:sess.refresh_token})})
+      .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error('accesso'); return j; }); })
+      .then(salvaSess).then(function(){ return sess.access_token; });
+  }
+  function salvaSess(j){ sess = {access_token:j.access_token, refresh_token:j.refresh_token, scade:Math.floor(Date.now()/1000)+(j.expires_in||3600)}; R1.salva('ore.sessione', sess); }
+  function api(path, opt){
+    opt = opt || {};
+    return token().then(function(t){
+      return fetch(URL_SB+path, Object.assign({}, opt, {headers:Object.assign({apikey:CHIAVE, Authorization:'Bearer '+t, 'Content-Type':'application/json'}, opt.headers||{})}));
+    }).then(function(r){
+      if(!r.ok) return r.text().then(function(t){ throw new Error(t || ('Errore '+r.status)); });
+      return r.status === 204 ? null : r.text().then(function(t){ return t ? JSON.parse(t) : null; });
+    });
+  }
+  $('formAccesso').onsubmit = function(e){
+    e.preventDefault(); $('erroreAccesso').textContent = '';
+    fetch(URL_SB+'/auth/v1/token?grant_type=password', {method:'POST', headers:{apikey:CHIAVE,'Content-Type':'application/json'}, body:JSON.stringify({email:$('email').value.trim(), password:$('pw').value})})
+      .then(function(r){ return r.json().then(function(j){ if(!r.ok) throw new Error(j.error_description || j.msg || 'Accesso non riuscito'); return j; }); })
+      .then(function(j){ salvaSess(j); $('pw').value = ''; locale = false; R1.salva('ore.locale', false); avvia(); })
+      .catch(function(err){ $('erroreAccesso').textContent = err.message; });
+  };
+  $('senzaFoss').onclick = function(){ locale = true; R1.salva('ore.locale', true); avvia(); };
+
+  function caricaProgetti(){
+    if(locale || !sess) return Promise.resolve();
+    $('spia').style.background = 'var(--smorto)';
+    return api('/rest/v1/progetti?select=id,nome:dati->>nome,cliente:dati->>cliente,completato:dati->>completato&order=aggiornato_il.desc&limit=200')
+      .then(function(r){
+        progetti = (r||[]).filter(function(p){ return p.completato !== 'true' && p.nome; }).map(function(p){ return {id:p.id, nome:p.nome, cliente:p.cliente||''}; });
+        R1.salva('ore.progetti', progetti);
+        return api('/rest/v1/r1_tempi?select=*&order=inizio.desc&limit=500');
+      }).then(function(t){
+        if(t){ tempi = t; R1.salva('ore.tempi', tempi); }
+        $('spia').style.background = 'var(--verde)';
+        return svuotaCoda();
+      }).catch(function(e){ $('spia').style.background = 'var(--rosso)'; if(e.message !== 'accesso') R1.toast('Non raggiungo FOSS: lavoro offline'); });
+  }
+  function svuotaCoda(){
+    if(locale || !coda.length) return Promise.resolve();
+    var una = coda[0];
+    var corpo = {progetto_id:una.progetto_id, progetto_nome:una.progetto_nome, cliente:una.cliente||null, inizio:una.inizio, fine:una.fine, tariffa:una.tariffa||null, nota:una.nota||null};
+    return api('/rest/v1/r1_tempi', {method:'POST', body:JSON.stringify(corpo), headers:{Prefer:'return=representation'}})
+      .then(function(r){
+        coda.shift(); R1.salva('ore.coda', coda);
+        var i = tempi.findIndex(function(x){ return x._loc === una._loc; });
+        if(r && r[0]){ if(i >= 0) tempi[i] = r[0]; else tempi.unshift(r[0]); R1.salva('ore.tempi', tempi); }
+        return svuotaCoda();
+      }).finally(disegna);
+  }
+
+  // ---------- timer ----------
+  function tuttiProgetti(){ return progetti.concat(extra); }
+  function dur(ms){ var s = Math.max(0, Math.floor(ms/1000)); return String(Math.floor(s/3600)).padStart(2,'0')+':'+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
+  function ore(ms){ var m = Math.round(ms/60000); return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m'; }
+  function msDi(t){ return new Date(t.fine) - new Date(t.inizio); }
+  function avvio(p){
+    if(corsa) ferma();
+    corsa = {pid:p.id, nome:p.nome, cliente:p.cliente||'', inizio:new Date().toISOString(), tariffa:tariffe[p.id] || null};
+    R1.salva('ore.corsa', corsa); R1.bip(880,.12); R1.vibra(50); disegna();
+  }
+  function ferma(nota){
+    if(!corsa) return;
+    var fine = new Date();
+    if(fine - new Date(corsa.inizio) < 60000){ R1.toast('Meno di un minuto: non salvato'); corsa = null; R1.salva('ore.corsa', null); disegna(); return; }
+    var s = {_loc:Date.now()+'-'+Math.random().toString(36).slice(2,7), progetto_id:corsa.pid, progetto_nome:corsa.nome, cliente:corsa.cliente, inizio:corsa.inizio, fine:fine.toISOString(), tariffa:corsa.tariffa, nota:nota||null};
+    tempi.unshift(s); R1.salva('ore.tempi', tempi);
+    if(!locale){ coda.push(s); R1.salva('ore.coda', coda); }
+    corsa = null; R1.salva('ore.corsa', null);
+    R1.bip(523,.18); R1.vibra([40,40,40]);
+    R1.toast('Salvato: '+ore(msDi(s))+' su '+s.progetto_nome);
+    disegna(); svuotaCoda().catch(function(){ R1.toast('Salvato qui: lo mando a FOSS appena c\'è rete'); });
+  }
+  function totaleDi(pid, da){ return tempi.filter(function(t){ return t.progetto_id === pid && new Date(t.inizio) >= da; }).reduce(function(a,t){ return a + msDi(t); }, 0); }
+  function inizioGiorno(){ var d = new Date(); d.setHours(0,0,0,0); return d; }
+  function inizioPeriodo(p){
+    var d = inizioGiorno();
+    if(p === 'settimana'){ var g = (d.getDay()+6)%7; d.setDate(d.getDate()-g); }
+    if(p === 'mese') d.setDate(1);
+    if(p === 'anno'){ d.setMonth(0,1); }
+    return d;
+  }
+
+  // ---------- viste ----------
+  function vTimer(){
+    var lista = tuttiProgetti();
+    if(selIdx >= lista.length) selIdx = Math.max(0, lista.length - 1);
+    var h = '<div class="orologio'+(corsa ? ' corre' : '')+'"><div class="tempo" id="tempo">'+(corsa ? dur(Date.now() - new Date(corsa.inizio)) : '00:00:00')+'</div>';
+    if(corsa) h += '<div class="chi">'+R1.esc(corsa.nome)+'</div><div class="cliente">'+R1.esc(corsa.cliente)+'</div><div class="valore" id="valore"></div>';
+    else h += '<div class="chi" style="color:var(--smorto)">Fermo</div><div class="cliente">Ruota per scegliere, premi per partire</div><div class="valore"></div>';
+    h += '</div>';
+    h += corsa ? '<button class="tasto pericolo" id="stop">■ Ferma e salva</button>' : '';
+    if(coda.length) h += '<div class="coda">'+coda.length+' sessioni in attesa di FOSS</div>';
+    h += '<div class="scheda lista" style="margin-top:.6em;padding:.4em"><h2 style="padding:.3em .4em 0">Progetti · oggi</h2>';
+    if(!lista.length) h += '<div class="vuoto">Nessun progetto. Aggiungine uno qui sotto.</div>';
+    var oggi = inizioGiorno();
+    lista.forEach(function(p, i){
+      var t = totaleDi(p.id, oggi), att = corsa && corsa.pid === p.id;
+      h += '<div class="el'+(i === selIdx ? ' sel' : '')+(att ? ' attivo' : '')+'" data-i="'+i+'"><div class="nome"><b>'+(att ? '● ' : '')+R1.esc(p.nome)+'</b><small>'+R1.esc(p.cliente || '')+(tariffe[p.id] ? ' · '+R1.euro(tariffe[p.id])+'/h' : '')+'</small></div><div class="ore">'+(t ? ore(t) : '')+'</div></div>';
+    });
+    h += '</div><div class="pulsanti"><button class="fantasma" id="nuovo">+ Progetto libero</button><button class="fantasma" id="tariffa">€/h</button></div>';
+    return h;
+  }
+  function vRiepilogo(){
+    var da = inizioPeriodo(periodo), per = {}, tot = 0, euro = 0;
+    tempi.forEach(function(t){
+      if(new Date(t.inizio) < da) return;
+      var k = t.progetto_id || t.progetto_nome, ms = msDi(t);
+      per[k] = per[k] || {nome:t.progetto_nome, cliente:t.cliente, ms:0, euro:0};
+      per[k].ms += ms; tot += ms;
+      var tar = t.tariffa || tariffe[t.progetto_id];
+      if(tar){ per[k].euro += ms/3600000*tar; euro += ms/3600000*tar; }
+    });
+    var h = '<div class="periodo" id="periodo">'+['oggi','settimana','mese','anno'].map(function(p){ return '<button data-p="'+p+'" class="'+(p===periodo?'attivo':'')+'">'+p[0].toUpperCase()+p.slice(1)+'</button>'; }).join('')+'</div>';
+    h += '<div class="griglia2"><div class="scheda"><h2>Ore</h2><div class="medio ambra">'+ore(tot)+'</div></div><div class="scheda"><h2>Valore</h2><div class="medio">'+(euro ? R1.euro(euro) : '—')+'</div></div></div>';
+    var chiavi = Object.keys(per).sort(function(a,b){ return per[b].ms - per[a].ms; });
+    h += '<div class="scheda">'+(chiavi.length ? chiavi.map(function(k){ var p = per[k];
+      return '<div class="riga"><span>'+R1.esc(p.nome)+'<br><span class="piccolo">'+R1.esc(p.cliente||'')+'</span></span><span>'+ore(p.ms)+(p.euro ? '<br><span class="piccolo">'+R1.euro(p.euro)+'</span>' : '')+'</span></div>'; }).join('') : '<div class="vuoto">Niente in questo periodo.</div>')+'</div>';
+    h += '<div class="pulsanti"><button class="fantasma" id="csv">Esporta CSV</button></div>';
+    return h;
+  }
+  function vRegistro(){
+    var h = '<div class="scheda">';
+    if(!tempi.length) h += '<div class="vuoto">Ancora nessuna sessione.</div>';
+    tempi.slice(0, 60).forEach(function(t, i){
+      var d = new Date(t.inizio), f = new Date(t.fine);
+      h += '<div class="riga sess" data-r="'+i+'"><span>'+R1.esc(t.progetto_nome)+'<br><span class="piccolo">'+d.toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'})+' '+d.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})+'–'+f.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})+(t.nota ? ' · '+R1.esc(t.nota) : '')+(t.id ? '' : ' · <span class="ambra">non inviata</span>')+'</span></span><span>'+ore(msDi(t))+'</span></div>';
+    });
+    h += '</div><div class="pulsanti"><button class="fantasma" id="manuale">+ Aggiungi a mano</button>'+(locale ? '<button class="fantasma" id="collega">Collega FOSS</button>' : '<button class="fantasma" id="esci">Esci</button>')+'</div>';
+    return h;
+  }
+  function disegna(){
+    document.querySelectorAll('#tabs button').forEach(function(b){ b.classList.toggle('attivo', b.dataset.t === tab); });
+    $('vista').innerHTML = ({timer:vTimer, riepilogo:vRiepilogo, registro:vRegistro})[tab]();
+    aggancia(); aggiornaOrologio();
+    var s = document.querySelector('.el.sel'); if(s) s.scrollIntoView({block:'nearest'});
+  }
+  function aggiornaOrologio(){
+    var t = $('tempo'); if(!t || !corsa) return;
+    var ms = Date.now() - new Date(corsa.inizio);
+    t.textContent = dur(ms);
+    if($('valore')) $('valore').textContent = corsa.tariffa ? R1.euro(ms/3600000*corsa.tariffa) : '';
+    document.title = dur(ms)+' · '+corsa.nome;
+  }
+  function aggancia(){
+    document.querySelectorAll('.el[data-i]').forEach(function(el){
+      el.onclick = function(){ var i = +el.dataset.i; if(i === selIdx){ premi(); } else { selIdx = i; disegna(); } };
+    });
+    if($('stop')) $('stop').onclick = function(){ chiediNota(); };
+    if($('nuovo')) $('nuovo').onclick = function(){
+      dialogo('<h2>Progetto libero</h2><label>Nome</label><input name="n" required maxlength="120"><label>Cliente</label><input name="c" maxlength="120"><label>€ all\'ora (facoltativo)</label><input name="t" inputmode="decimal">', function(f){
+        var p = {id:'x-'+Date.now().toString(36), nome:f.n.value.trim(), cliente:f.c.value.trim()};
+        if(!p.nome) return; extra.unshift(p); R1.salva('ore.extra', extra);
+        var t = parseFloat(String(f.t.value).replace(',', '.')); if(t){ tariffe[p.id] = t; R1.salva('ore.tariffe', tariffe); }
+        selIdx = progetti.length; disegna();
+      });
+    };
+    if($('tariffa')) $('tariffa').onclick = function(){
+      var p = tuttiProgetti()[selIdx]; if(!p) return;
+      dialogo('<h2>'+R1.esc(p.nome)+'</h2><label>€ all\'ora</label><input name="t" inputmode="decimal" value="'+(tariffe[p.id] || '')+'">', function(f){
+        var t = parseFloat(String(f.t.value).replace(',', '.'));
+        if(t) tariffe[p.id] = t; else delete tariffe[p.id];
+        R1.salva('ore.tariffe', tariffe);
+        if(corsa && corsa.pid === p.id){ corsa.tariffa = t || null; R1.salva('ore.corsa', corsa); }
+        disegna();
+      });
+    };
+    document.querySelectorAll('#periodo button').forEach(function(b){ b.onclick = function(){ periodo = b.dataset.p; disegna(); }; });
+    if($('csv')) $('csv').onclick = esportaCsv;
+    if($('esci')) $('esci').onclick = function(){ sess = null; localStorage.removeItem('ore.sessione'); location.reload(); };
+    if($('collega')) $('collega').onclick = function(){ locale = false; R1.salva('ore.locale', false); $('app').style.display = 'none'; $('accesso').style.display = 'block'; };
+    if($('manuale')) $('manuale').onclick = function(){
+      var opz = tuttiProgetti().map(function(p, i){ return '<option value="'+i+'">'+R1.esc(p.nome)+'</option>'; }).join('');
+      var oggi = R1.giorno();
+      dialogo('<h2>Sessione a mano</h2><label>Progetto</label><select name="p">'+opz+'</select><label>Giorno</label><input name="g" type="date" value="'+oggi+'"><div class="griglia2"><div><label>Dalle</label><input name="a" type="time" value="09:00"></div><div><label>Alle</label><input name="b" type="time" value="13:00"></div></div><label>Nota</label><input name="n" maxlength="300">', function(f){
+        var p = tuttiProgetti()[+f.p.value]; if(!p) return;
+        var ini = new Date(f.g.value+'T'+f.a.value), fin = new Date(f.g.value+'T'+f.b.value);
+        if(!(fin > ini)){ R1.toast('Orari non validi'); return; }
+        var s = {_loc:Date.now()+'m', progetto_id:p.id, progetto_nome:p.nome, cliente:p.cliente, inizio:ini.toISOString(), fine:fin.toISOString(), tariffa:tariffe[p.id]||null, nota:f.n.value.trim()||null};
+        tempi.unshift(s); tempi.sort(function(a,b){ return new Date(b.inizio) - new Date(a.inizio); }); R1.salva('ore.tempi', tempi);
+        if(!locale){ coda.push(s); R1.salva('ore.coda', coda); svuotaCoda().catch(function(){}); }
+        disegna();
+      });
+    };
+  }
+  function chiediNota(){
+    dialogo('<h2>Ferma · '+R1.esc(corsa.nome)+'</h2><label>Nota (facoltativa)</label><input name="n" maxlength="300" placeholder="es. primo montaggio">', function(f){ ferma(f.n.value.trim()); }, 'Salva');
+  }
+  function dialogo(html, ok, etichetta){
+    var d = $('dlg'), f = $('dlgForm');
+    f.innerHTML = html + '<div class="pulsanti" style="margin-top:.9em"><button value="no" class="fantasma" formnovalidate>Annulla</button><button value="si" class="primario">'+(etichetta || 'OK')+'</button></div>';
+    d.onclose = function(){ if(d.returnValue === 'si') ok(f); };
+    d.returnValue = ''; d.showModal();
+    var i = f.querySelector('input'); if(i) setTimeout(function(){ i.focus(); }, 50);
+  }
+  function esportaCsv(){
+    var da = inizioPeriodo(periodo);
+    var righe = [['Data','Inizio','Fine','Ore','Progetto','Cliente','Tariffa','Valore','Nota']];
+    tempi.filter(function(t){ return new Date(t.inizio) >= da; }).slice().reverse().forEach(function(t){
+      var i = new Date(t.inizio), f = new Date(t.fine), h = msDi(t)/3600000, tar = t.tariffa || tariffe[t.progetto_id] || '';
+      righe.push([i.toLocaleDateString('it-IT'), i.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'}), f.toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'}), h.toFixed(2).replace('.', ','), t.progetto_nome, t.cliente||'', tar ? String(tar).replace('.', ',') : '', tar ? (h*tar).toFixed(2).replace('.', ',') : '', t.nota||'']);
+    });
+    var testo = '﻿' + righe.map(function(r){ return r.map(function(c){ return '"'+String(c).replace(/"/g,'""')+'"'; }).join(';'); }).join('\r\n');
+    var file = new File([testo], 'ore-'+periodo+'-'+R1.giorno()+'.csv', {type:'text/csv'});
+    R1.condividiFile(file).then(function(r){ if(r === 'salvato') R1.toast('Salvato in Download'); }).catch(function(){});
+  }
+  function premi(){
+    if(tab !== 'timer'){ tab = 'timer'; disegna(); return; }
+    var p = tuttiProgetti()[selIdx];
+    if(corsa && (!p || corsa.pid === p.id)) chiediNotaVeloce();
+    else if(p) avvio(p);
+  }
+  // col tasto fisico niente tastiera: fermo e salvo subito
+  function chiediNotaVeloce(){ ferma(); }
+
+  document.querySelectorAll('#tabs button').forEach(function(b){ b.onclick = function(){ tab = b.dataset.t; disegna(); }; });
+  $('aggiorna').onclick = function(){ caricaProgetti().then(disegna); };
+  R1.giu(function(){ if($('dlg').open) return; if(tab === 'timer'){ selIdx = Math.min(tuttiProgetti().length - 1, selIdx + 1); disegna(); } else $('vista').scrollBy({top:90, behavior:'smooth'}); });
+  R1.su(function(){ if($('dlg').open) return; if(tab === 'timer'){ selIdx = Math.max(0, selIdx - 1); disegna(); } else $('vista').scrollBy({top:-90, behavior:'smooth'}); });
+  R1.ok(function(){ if($('dlg').open) return; premi(); });
+
+  function avvia(){
+    $('accesso').style.display = 'none'; var a = $('app'); a.style.display = 'flex'; a.style.flexDirection = 'column'; a.style.flex = '1'; a.style.minHeight = '0';
+    if(corsa){ var i = tuttiProgetti().findIndex(function(p){ return p.id === corsa.pid; }); if(i >= 0) selIdx = i; }
+    disegna(); caricaProgetti().then(disegna);
+    clearInterval(tick); tick = setInterval(aggiornaOrologio, 1000);
+  }
+  setInterval(function(){ if(!locale && sess && coda.length) svuotaCoda().catch(function(){}); }, 30000);
+  window.addEventListener('online', function(){ svuotaCoda().catch(function(){}); });
+  if(sess || locale) avvia(); else $('accesso').style.display = 'block';
+})();
+</script>
+</body>
+</html>

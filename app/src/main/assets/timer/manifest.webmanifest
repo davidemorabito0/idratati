@@ -1,0 +1,31 @@
+{
+ "name": "Ore fatturabili",
+ "short_name": "Ore",
+ "description": "Timer delle ore di lavoro per progetto, collegato a FOSS",
+ "id": "/timer/",
+ "start_url": "/timer/",
+ "scope": "/timer/",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#0a1630",
+ "theme_color": "#0a1630",
+ "lang": "it",
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-maskable.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ]
+}
